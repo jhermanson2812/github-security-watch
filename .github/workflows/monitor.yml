@@ -13,25 +13,124 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Check latest stable Craft Anything release
+      - name: Compare stable Craft Anything releases
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          echo "Checking latest stable release..."
+          set -euo pipefail
 
-          gh api repos/storytold/craft-anything/releases/latest \
-            --jq '{
-              repository: "storytold/craft-anything",
-              version: .tag_name,
-              name: .name,
-              published: .published_at,
-              prerelease: .prerelease,
-              draft: .draft,
-              source_commit: .target_commitish,
-              download_page: .html_url,
-              assets: [.assets[] | {
-                name: .name,
-                size: .size,
-                downloads: .download_count
-              }]
-            }'
+          REPO="storytold/craft-anything"
+
+          echo "Finding latest stable release..."
+
+          LATEST_JSON=$(gh api "repos/$REPO/releases/latest")
+          LATEST=$(echo "$LATEST_JSON" | jq -r '.tag_name')
+          LATEST_DATE=$(echo "$LATEST_JSON" | jq -r '.published_at')
+
+          echo "Latest stable release: $LATEST"
+
+          echo "Finding previous stable release..."
+
+          RELEASES=$(gh api --paginate --slurp \
+            "repos/$REPO/releases?per_page=100")
+
+          PREVIOUS=$(echo "$RELEASES" | jq -r \
+            --arg latest "$LATEST" \
+            --arg date "$LATEST_DATE" '
+            [.[][] |
+              select(
+                .draft == false and
+                .prerelease == false and
+                .tag_name != $latest and
+                .published_at != null and
+                .published_at < $date
+              )
+            ] |
+            sort_by(.published_at) |
+            reverse |
+            .[0].tag_name // empty
+          ')
+
+          if [ -z "$PREVIOUS" ]; then
+            echo "No previous stable release found."
+            exit 1
+          fi
+
+          echo "Previous stable release: $PREVIOUS"
+          echo "Comparing $PREVIOUS to $LATEST"
+
+          COMPARE=$(gh api \
+            "repos/$REPO/compare/$PREVIOUS...$LATEST?per_page=100")
+
+          STATUS=$(echo "$COMPARE" | jq -r '.status')
+          TOTAL_COMMITS=$(echo "$COMPARE" | jq -r '.total_commits')
+          FILE_COUNT=$(echo "$COMPARE" | jq '.files | length')
+
+          echo "Comparison status: $STATUS"
+          echo "Commits: $TOTAL_COMMITS"
+          echo "Files returned: $FILE_COUNT"
+
+          echo "Changed files:"
+          echo "$COMPARE" | jq -r '
+            .files[] |
+            "\(.status) | \(.filename)"
+          '
+
+          {
+            echo "## GitHub Security Watch"
+            echo ""
+            echo "**Repository:** $REPO"
+            echo ""
+            echo "**Previous release:** $PREVIOUS"
+            echo ""
+            echo "**Latest release:** $LATEST"
+            echo ""
+            echo "**Comparison status:** $STATUS"
+            echo ""
+            echo "**Commits reported:** $TOTAL_COMMITS"
+            echo ""
+            echo "**Changed files returned:** $FILE_COUNT"
+            echo ""
+            echo "### Files requiring security attention"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "$COMPARE" | jq -r '
+            .files[] |
+            select(
+              .filename |
+              test(
+                "install|update|security|auth|credential|password|token|network|download|powershell|\\.ps1$|\\.github/workflows|package.json|Cargo.lock|build";
+                "i"
+              )
+            ) |
+            "- \(.status): `\(.filename)`"
+          ' >> "$GITHUB_STEP_SUMMARY"
+
+          {
+            echo ""
+            echo "### Review limitations"
+            echo ""
+            echo "This is a file-name screening, not a malware scan."
+            echo ""
+            echo "No source code or executable has been verified."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$FILE_COUNT" -ge 300 ]; then
+            echo "WARNING: File list may be truncated." \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [ "$STATUS" != "ahead" ] &&
+             [ "$STATUS" != "identical" ]; then
+            echo "WARNING: Release history is not linear." \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [ "$TOTAL_COMMITS" -gt 100 ]; then
+            echo "WARNING: Commit details may be incomplete." \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          echo "Comparison completed."
