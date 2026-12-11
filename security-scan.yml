@@ -1,0 +1,69 @@
+name: On-demand release security screening
+run-name: Scan ${{ inputs.repository }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: 'Public GitHub repository (owner/name)'
+        required: true
+        type: string
+        default: 'storytold/craft-anything'
+
+permissions: {}
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout trusted scanner scripts
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare two stable release snapshots
+        env:
+          TARGET_REPOSITORY: ${{ inputs.repository }}
+        run: python3 scripts/prepare.py
+
+      - name: Install Semgrep Community Edition
+        run: |
+          python3 -m pip install --user semgrep
+          python3 -m semgrep --version
+
+      - name: Scan both versions with Semgrep
+        shell: bash
+        run: |
+          mkdir -p results
+          set +e
+          python3 -m semgrep scan --config p/default --metrics=off --json --output results/semgrep_old.json snapshots/old > results/semgrep_old.log 2>&1
+          echo $? > results/semgrep_old.exit
+          python3 -m semgrep scan --config p/default --metrics=off --json --output results/semgrep_new.json snapshots/new > results/semgrep_new.log 2>&1
+          echo $? > results/semgrep_new.exit
+          exit 0
+
+      - name: Scan dependencies with OSV-Scanner
+        shell: bash
+        run: |
+          set +e
+          docker run --rm --network bridge -v "$PWD/snapshots/old:/src:ro" ghcr.io/google/osv-scanner:v2.7.1 scan source -r --format json /src > results/osv_old.json 2> results/osv_old.log
+          echo $? > results/osv_old.exit
+          docker run --rm --network bridge -v "$PWD/snapshots/new:/src:ro" ghcr.io/google/osv-scanner:v2.7.1 scan source -r --format json /src > results/osv_new.json 2> results/osv_new.log
+          echo $? > results/osv_new.exit
+          exit 0
+
+      - name: Summarize results and coverage
+        if: always()
+        run: |
+          python3 scripts/summarize.py
+          cat results/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-screening-results
+          path: results/
+          retention-days: 30
+          if-no-files-found: warn
