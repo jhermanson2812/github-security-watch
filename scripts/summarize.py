@@ -91,6 +91,24 @@ def main():
     resolved_s = old_s.keys()-new_s.keys()
     introduced_o = new_o.keys()-old_o.keys()
     resolved_o = old_o.keys()-new_o.keys()
+    # Plain-language overview first; detailed evidence remains below.
+    new_compromise_osv = sum(risk(' '.join([v['vuln'].get('summary',''), v['vuln'].get('details','')])) == 'COMPROMISE-RELEVANT' for k,v in new_o.items() if k not in old_o)
+    new_compromise_semgrep = sum(risk(k[0]+' '+k[2]) == 'COMPROMISE-RELEVANT' for k in introduced_s)
+    overview = [
+        '## Quick answer: What does this mean for my computer?', '',
+        '| Question | Result | Plain-English explanation |',
+        '|---|---|---|',
+        '| Is the new version safe to install? | **NOT VERIFIED** | The checks cannot prove that the installer is harmless. Do not treat this report as a green light. |',
+        f'| Any new warnings about theft or unauthorized access? | **{new_compromise_osv + new_compromise_semgrep} potentially relevant matches** | These are automated warning matches, not proof of an attack or malware. Read the details below. |',
+        '| Was the downloaded Windows installer verified? | **NO** | The actual MSI/ZIP, its publisher signature and its relationship to the reviewed code were not checked. |',
+        '| Were hidden downloads or remote-control features ruled out? | **NO** | These scanners do not fully trace what the program may download, execute or transmit. |',
+        f'| Did the security tools finish reliably? | **{"WITH LIMITATIONS" if failures else "YES, WITH COVERAGE LIMITS"}** | {"See scanner errors below." if failures else "Both produced readable results, but they do not cover every possible threat."} |',
+        '| What should I do? | **REVIEW BEFORE INSTALLING** | Investigate compromise-related warnings and verify the Windows release artifact first. |',
+        '',
+        '**How to read this:** A warning means “look closer,” not “malware found.” No warning means only that these checks did not flag the issue.',
+        '',
+    ]
+    lines.extend(overview)
     lines += ['## Assessment', '',
               '**INCOMPLETE / REVIEW REQUIRED. No installation green light.**',
               'This report prioritizes compromise-related indicators, but static scanners cannot establish the absence of malware or prove installer authenticity.',
