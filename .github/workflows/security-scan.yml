@@ -30,16 +30,16 @@ jobs:
       - name: Install Semgrep Community Edition
         run: |
           python3 -m pip install --user semgrep
-          python3 -m semgrep --version
+          semgrep --version
 
       - name: Scan both versions with Semgrep
         shell: bash
         run: |
           mkdir -p results
           set +e
-          python3 -m semgrep scan --config p/default --metrics=off --json --output results/semgrep_old.json snapshots/old > results/semgrep_old.log 2>&1
+          semgrep scan --config p/default --metrics=off --json --output results/semgrep_old.json snapshots/old > results/semgrep_old.log 2>&1
           echo $? > results/semgrep_old.exit
-          python3 -m semgrep scan --config p/default --metrics=off --json --output results/semgrep_new.json snapshots/new > results/semgrep_new.log 2>&1
+          semgrep scan --config p/default --metrics=off --json --output results/semgrep_new.json snapshots/new > results/semgrep_new.log 2>&1
           echo $? > results/semgrep_new.exit
           exit 0
 
